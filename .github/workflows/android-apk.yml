@@ -26,12 +26,15 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
       - name: Install Android SDK Packages
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           sdkmanager --list_installed
+
+      - name: Accept Android SDK Licenses
+        run: yes | sdkmanager --licenses
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -57,7 +60,7 @@ jobs:
           FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
 
           if [ -z "$FILE" ]; then
-            echo "ERROR: Android project not found"
+            echo "ERROR: settings.gradle not found"
             exit 1
           fi
 
@@ -68,11 +71,16 @@ jobs:
         run: |
           cd "${{ steps.project.outputs.dir }}"
 
+          echo "Checking Android project..."
+          ls -la
+          echo "Checking Gradle files..."
+          find . -maxdepth 2 -type f \( -name "*.gradle" -o -name "*.gradle.kts" \)
+
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew --no-daemon assembleDebug
+            ./gradlew --no-daemon --stacktrace :app:assembleDebug
           else
-            gradle --no-daemon assembleDebug
+            gradle --no-daemon --stacktrace :app:assembleDebug
           fi
 
       - name: Upload APK
