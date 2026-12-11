@@ -62,7 +62,6 @@ jobs:
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP"
           unzip -q "$ZIP" -d source
 
           echo "Project extracted successfully."
@@ -95,21 +94,16 @@ jobs:
 
           cd "${{ steps.project.outputs.dir }}"
 
-          echo "===================================="
-          echo "MATRIX AI CLICKER APK BUILD"
-          echo "===================================="
+          echo "=================================="
+          echo "MATRIX AI CLICKER DEBUG BUILD"
+          echo "=================================="
 
           echo "Checking Java..."
           java -version
 
           echo "Checking Android SDK..."
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          echo "$ANDROID_SDK_ROOT"
 
-          echo "Checking Gradle files..."
-          find . -maxdepth 5 -type f \
-            \( -name "*.gradle" -o -name "*.gradle.kts" \)
-
-          # FIND GRADLE EXECUTABLE
           if [ -f gradlew ]; then
             chmod +x gradlew
             GRADLE="./gradlew"
@@ -117,121 +111,98 @@ jobs:
             GRADLE="gradle"
           fi
 
-          echo "Checking Gradle version..."
+          echo "Checking Gradle..."
           "$GRADLE" --version
 
-          # CHECK PROJECT STRUCTURE
-          echo "Checking Gradle projects..."
+          # CHECK ANDROID RESOURCE XML FILES
+          echo "=================================="
+          echo "CHECKING ANDROID RESOURCE XML"
+          echo "=================================="
 
-          PROJECT_OUTPUT=$("$GRADLE" \
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          import sys
+
+          errors = []
+          checked = 0
+
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [
+                  d for d in dirs
+                  if d not in ("build", ".gradle")
+              ]
+
+              if "/src/main/res/" not in root.replace("\\", "/") + "/":
+                  continue
+
+              for filename in files:
+                  if not filename.endswith(".xml"):
+                      continue
+
+                  path = os.path.join(root, filename)
+                  checked += 1
+
+                  try:
+                      ET.parse(path)
+                      print("VALID:", path)
+
+                  except ET.ParseError as error:
+                      print("INVALID XML:", path)
+                      print("ERROR:", error)
+                      errors.append(path)
+
+          print("Total XML files checked:", checked)
+
+          if errors:
+              print("\nRESOURCE XML ERRORS FOUND:")
+              for path in errors:
+                  print(path)
+
+              sys.exit(1)
+
+          print("XML syntax validation completed.")
+          PY
+
+          # CHECK GRADLE PROJECTS
+          echo "=================================="
+          echo "CHECKING GRADLE PROJECTS"
+          echo "=================================="
+
+          "$GRADLE" \
+            --no-daemon \
+            --console=plain \
+            projects
+
+          # BUILD DEBUG APK
+          echo "=================================="
+          echo "STARTING DEBUG APK BUILD"
+          echo "=================================="
+
+          "$GRADLE" \
             --no-daemon \
             --console=plain \
             --stacktrace \
-            projects)
-
-          echo "$PROJECT_OUTPUT"
-
-          # DETECT PROJECT MODULES
-          PROJECTS=(":")
-
-          while IFS= read -r PROJECT; do
-            if [ -n "$PROJECT" ]; then
-              PROJECTS+=("$PROJECT")
-            fi
-          done < <(
-            printf '%s\n' "$PROJECT_OUTPUT" |
-            sed -nE "s/.*Project '([^']+)'.*/\1/p"
-          )
-
-          echo "Detected Gradle projects:"
-          printf '%s\n' "${PROJECTS[@]}"
-
-          # FIND AND BUILD DEBUG TASKS
-          BUILD_SUCCESS=false
-
-          for PROJECT in "${PROJECTS[@]}"; do
-
-            echo "------------------------------------"
-            echo "Checking project: $PROJECT"
-            echo "------------------------------------"
-
-            if [ "$PROJECT" = ":" ]; then
-              TASK_PATH="assembleDebug"
-              TASK_CHECK="tasks"
-            else
-              TASK_PATH="${PROJECT}:assembleDebug"
-              TASK_CHECK="${PROJECT}:tasks"
-            fi
-
-            echo "Checking available tasks..."
-
-            if ! TASK_OUTPUT=$("$GRADLE" \
-              --no-daemon \
-              --console=plain \
-              "$TASK_CHECK" --all 2>&1); then
-
-              echo "$TASK_OUTPUT"
-              echo "Could not inspect $PROJECT"
-              continue
-            fi
-
-            if ! printf '%s\n' "$TASK_OUTPUT" |
-              grep -Eq '^[[:space:]]*assembleDebug([[:space:]]|$)'; then
-
-              echo "No assembleDebug task in $PROJECT"
-              continue
-            fi
-
-            echo "Debug task found: $TASK_PATH"
-
-            echo "Starting APK build..."
-
-            if "$GRADLE" \
-              --no-daemon \
-              --console=plain \
-              --stacktrace \
-              --info \
-              --warning-mode all \
-              "$TASK_PATH"; then
-
-              echo "Build completed for $PROJECT"
-              BUILD_SUCCESS=true
-              break
-
-            else
-              echo "BUILD FAILED for $PROJECT"
-              echo "Gradle error shown above."
-              exit 1
-            fi
-
-          done
-
-          if [ "$BUILD_SUCCESS" != "true" ]; then
-            echo "ERROR: No successful assembleDebug task found."
-            echo "Check Android application plugins and Gradle modules."
-            exit 1
-          fi
+            --info \
+            --warning-mode all \
+            --rerun-tasks \
+            assembleDebug
 
           # VERIFY APK
-          echo "Searching for generated APK..."
-
-          find . -type f \
-            -path "*/build/outputs/apk/debug/*.apk" \
-            -print
+          echo "=================================="
+          echo "VERIFYING GENERATED APK"
+          echo "=================================="
 
           APK=$(find . -type f \
             -path "*/build/outputs/apk/debug/*.apk" \
             -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: Build finished but APK was not found."
+            echo "ERROR: APK was not generated."
             exit 1
           fi
 
-          echo "===================================="
-          echo "APK BUILD SUCCESSFUL"
-          echo "===================================="
-
+          echo "APK BUILD SUCCESSFUL!"
           ls -lh "$APK"
 
       # UPLOAD APK
