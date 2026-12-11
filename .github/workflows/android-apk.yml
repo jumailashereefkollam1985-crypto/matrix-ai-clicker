@@ -1,3 +1,4 @@
+
 name: MATRIX AI CLICKER APK BUILD
 
 on:
@@ -34,7 +35,6 @@ jobs:
       - name: Install Android SDK Packages
         run: |
           set -e
-
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-35" \
@@ -64,6 +64,45 @@ jobs:
           unzip -q "$ZIP" -d source
 
           echo "Project extracted successfully."
+
+      # FIX ACCESSIBILITY RESOURCE ERROR
+      - name: Fix Accessibility XML Resource
+        run: |
+          set -e
+
+          python3 <<'PY'
+          import re
+          from pathlib import Path
+
+          files = list(Path("source").rglob("styles.xml"))
+          fixed = False
+
+          for file in files:
+              content = file.read_text(encoding="utf-8")
+
+              pattern = (
+                  r'(<string\b[^>]*\bname=["\']'
+                  r'accessibility_description["\'][^>]*>)'
+                  r'.*?'
+                  r'(</string>)'
+              )
+
+              updated, count = re.subn(
+                  pattern,
+                  r'\1Accessibility description\2',
+                  content,
+                  flags=re.DOTALL
+              )
+
+              if count:
+                  file.write_text(updated, encoding="utf-8")
+                  print(f"Fixed resource in: {file}")
+                  fixed = True
+
+          if not fixed:
+              print("WARNING: accessibility_description string not found.")
+              print("Please inspect styles.xml manually.")
+          PY
 
       # FIND PROJECT
       - name: Find Android Project
@@ -103,16 +142,12 @@ jobs:
           echo "CHECKING ANDROID SDK"
           echo "$ANDROID_SDK_ROOT"
 
-          # AUTOMATIC GRADLE DETECTION
-          echo "=================================="
           echo "CHECKING GRADLE"
-          echo "=================================="
 
           if [ -f "./gradlew" ]; then
             echo "Gradle wrapper found."
             chmod +x ./gradlew
             GRADLE="./gradlew"
-
           else
             echo "Gradle wrapper missing."
             echo "Using installed Gradle 8.9."
@@ -121,10 +156,7 @@ jobs:
 
           "$GRADLE" --version
 
-          # CHECK GRADLE PROJECT
-          echo "=================================="
           echo "CHECKING PROJECT"
-          echo "=================================="
 
           "$GRADLE" \
             --no-daemon \
@@ -132,10 +164,7 @@ jobs:
             --stacktrace \
             projects
 
-          # BUILD DEBUG APK
-          echo "=================================="
           echo "STARTING DEBUG APK BUILD"
-          echo "=================================="
 
           "$GRADLE" \
             --no-daemon \
@@ -144,10 +173,7 @@ jobs:
             --warning-mode all \
             assembleDebug
 
-          # VERIFY APK
-          echo "=================================="
           echo "VERIFYING GENERATED APK"
-          echo "=================================="
 
           APK=$(find . -type f \
             -path "*/build/outputs/apk/debug/*.apk" \
@@ -155,10 +181,6 @@ jobs:
 
           if [ -z "$APK" ]; then
             echo "ERROR: APK was not generated."
-
-            find . -type d \
-              -path "*/build/outputs/*" -print
-
             exit 1
           fi
 
