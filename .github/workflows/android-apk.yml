@@ -15,11 +15,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # CHECKOUT REPOSITORY
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # SETUP JAVA 17
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
@@ -34,59 +32,38 @@ jobs:
           log-accepted-android-sdk-licenses: false
           packages: ''
 
-      # INSTALL ANDROID SDK PACKAGES
       - name: Install Android SDK Packages
         run: |
-          set -e
-
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-          echo "Checking installed SDK packages..."
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list_installed
 
-          test -d "$ANDROID_SDK_ROOT/platforms/android-35"
-          test -d "$ANDROID_SDK_ROOT/build-tools/35.0.0"
-
-          echo "Android SDK setup completed successfully."
-
-      # SETUP GRADLE
+      # GRADLE SETUP
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # EXTRACT PROJECT ZIP
+      # EXTRACT PROJECT
       - name: Extract Project ZIP
         run: |
-          set -e
-
           mkdir -p source
 
-          ZIP=$(find . -type f \
-            -name "MATRIX_AI_CLICKER_PRO_GEMINI_RECORDER_APK_BUILD.zip" \
-            -print -quit)
+          ZIP=$(find . -type f -name "MATRIX_AI_CLICKER_PRO_GEMINI_RECORDER_APK_BUILD.zip" -print -quit)
 
           if [ -z "$ZIP" ]; then
             echo "ERROR: ZIP file not found"
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP"
-
           unzip -q "$ZIP" -d source
 
-          echo "Project extracted successfully."
-
-      # FIND ANDROID PROJECT
+      # FIND PROJECT
       - name: Find Android Project
         id: project
         run: |
-          set -e
-
-          FILE=$(find source -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -print -quit)
+          FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
 
           if [ -z "$FILE" ]; then
             echo "ERROR: Gradle settings file not found"
@@ -94,7 +71,6 @@ jobs:
           fi
 
           DIR=$(dirname "$FILE")
-
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
           echo "Android project found:"
@@ -111,40 +87,41 @@ jobs:
           ls -la
 
           echo "Checking Gradle files..."
-          find . -maxdepth 3 -type f \
-            \( -name "*.gradle" -o -name "*.gradle.kts" \)
+          find . -maxdepth 3 -type f \( -name "*.gradle" -o -name "*.gradle.kts" \)
 
-          echo "Checking Gradle tasks..."
+          echo "Checking available Gradle tasks..."
 
           if [ -f gradlew ]; then
             chmod +x gradlew
-
-            ./gradlew --no-daemon tasks --all
-
-            ./gradlew --no-daemon \
-              --stacktrace \
-              --info \
-              :app:assembleDebug
+            GRADLE="./gradlew"
           else
-            gradle --no-daemon tasks --all
-
-            gradle --no-daemon \
-              --stacktrace \
-              --info \
-              :app:assembleDebug
+            GRADLE="gradle"
           fi
 
-      # VERIFY APK
-      - name: Verify APK
-        run: |
-          set -e
+          echo "Checking Gradle version..."
+          $GRADLE --version
 
-          APK=$(find source -type f \
+          echo "Checking Android modules..."
+          $GRADLE --no-daemon projects
+
+          echo "Building Debug APK..."
+
+          $GRADLE --no-daemon \
+            --stacktrace \
+            --info \
+            assembleDebug
+
+          echo "Debug APK build completed."
+
+          echo "Searching generated APK files..."
+          find . -type f -path "*/build/outputs/apk/debug/*.apk" -print
+
+          APK=$(find . -type f \
             -path "*/build/outputs/apk/debug/*.apk" \
             -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK file not generated"
+            echo "ERROR: Debug APK was not generated."
             exit 1
           fi
 
@@ -158,4 +135,3 @@ jobs:
           name: MATRIX-AI-CLICKER-APK
           path: source/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 7
