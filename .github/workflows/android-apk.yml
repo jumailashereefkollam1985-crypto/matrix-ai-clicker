@@ -1,5 +1,5 @@
 
-name: Build MATRIX AI CLICKER APK
+name: MATRIX AI CLICKER APK BUILD
 
 on:
   workflow_dispatch:
@@ -23,25 +23,20 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17' 
-          
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+          java-version: '17'
 
-      - name: Install Android SDK
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Packages
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-        
-       
-          
-          
-            
-            
-            
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager --list_installed
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Extract Project ZIP
         run: |
@@ -50,7 +45,7 @@ jobs:
           ZIP=$(find . -type f -name "MATRIX_AI_CLICKER_PRO_GEMINI_RECORDER_APK_BUILD.zip" -print -quit)
 
           if [ -z "$ZIP" ]; then
-            echo "Project ZIP not found!"
+            echo "ERROR: Project ZIP not found"
             exit 1
           fi
 
@@ -62,28 +57,27 @@ jobs:
           FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
 
           if [ -z "$FILE" ]; then
-            echo "settings.gradle not found!"
+            echo "ERROR: Android project not found"
             exit 1
           fi
 
           DIR=$(dirname "$FILE")
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
-      - name: Build APK
+      - name: Build Debug APK
         run: |
           cd "${{ steps.project.outputs.dir }}"
 
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew --no-daemon :app:assembleDebug
+            ./gradlew --no-daemon assembleDebug
           else
-            gradle --no-daemon :app:assembleDebug
+            gradle --no-daemon assembleDebug
           fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MATRIX-AI-CLICKER-APK
-          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          path: source/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          
