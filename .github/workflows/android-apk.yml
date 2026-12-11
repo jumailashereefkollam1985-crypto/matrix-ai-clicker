@@ -25,31 +25,27 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # ANDROID SDK SETUP
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
 
       - name: Install Android SDK Packages
         run: |
-          set -e
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      # GRADLE SETUP
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # EXTRACT PROJECT ZIP
       - name: Extract Project ZIP
         run: |
           set -e
+
           mkdir -p source
 
           ZIP=$(find . -type f \
@@ -57,54 +53,14 @@ jobs:
             -print -quit)
 
           if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP file not found"
+            echo "ERROR: Project ZIP not found"
             exit 1
           fi
 
           unzip -q "$ZIP" -d source
 
-          echo "Project extracted successfully."
+          echo "Project extracted successfully"
 
-      # FIX ACCESSIBILITY RESOURCE ERROR
-      - name: Fix Accessibility XML Resource
-        run: |
-          set -e
-
-          python3 <<'PY'
-          import re
-          from pathlib import Path
-
-          files = list(Path("source").rglob("styles.xml"))
-          fixed = False
-
-          for file in files:
-              content = file.read_text(encoding="utf-8")
-
-              pattern = (
-                  r'(<string\b[^>]*\bname=["\']'
-                  r'accessibility_description["\'][^>]*>)'
-                  r'.*?'
-                  r'(</string>)'
-              )
-
-              updated, count = re.subn(
-                  pattern,
-                  r'\1Accessibility description\2',
-                  content,
-                  flags=re.DOTALL
-              )
-
-              if count:
-                  file.write_text(updated, encoding="utf-8")
-                  print(f"Fixed resource in: {file}")
-                  fixed = True
-
-          if not fixed:
-              print("WARNING: accessibility_description string not found.")
-              print("Please inspect styles.xml manually.")
-          PY
-
-      # FIND PROJECT
       - name: Find Android Project
         id: project
         run: |
@@ -115,48 +71,122 @@ jobs:
             -print -quit)
 
           if [ -z "$FILE" ]; then
-            echo "ERROR: Gradle settings file not found"
+            echo "ERROR: Gradle project not found"
             exit 1
           fi
 
           DIR=$(dirname "$FILE")
+
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
-          echo "Android project found:"
-          echo "$DIR"
+          echo "Project directory: $DIR"
 
-      # BUILD DEBUG APK
+      - name: Repair Android XML Resources
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("source")
+
+          res_dirs = list(root.glob("**/src/main/res"))
+
+          if not res_dirs:
+              raise SystemExit("ERROR: Android res directory not found")
+
+          for res in res_dirs:
+              xml_files = list(res.glob("values*/*.xml"))
+
+              found = False
+
+              for file in xml_files:
+                  content = file.read_text(encoding="utf-8")
+
+                  # Fix invalid Unicode placeholder
+                  content = re.sub(
+                      r'\\u\{[^}]*\}',
+                      'accessibility',
+                      content
+                  )
+
+                  # Repair accessibility_description string
+                  pattern = (
+                      r'(<string\b[^>]*\bname=["\']'
+                      r'accessibility_description["\'][^>]*>)'
+                      r'.*?(</string>)'
+                  )
+
+                  if re.search(pattern, content, flags=re.S):
+                      content = re.sub(
+                          pattern,
+                          r'\1Accessibility service description\2',
+                          content,
+                          flags=re.S
+                      )
+                      found = True
+
+                  file.write_text(content, encoding="utf-8")
+
+              if not found:
+                  values_dir = res / "values"
+                  values_dir.mkdir(parents=True, exist_ok=True)
+
+                  strings_file = values_dir / "strings.xml"
+
+                  if strings_file.exists():
+                      content = strings_file.read_text(
+                          encoding="utf-8"
+                      )
+
+                      if not re.search(
+                          r'<string\b[^>]*name=["\']'
+                          r'accessibility_description["\']',
+                          content
+                      ):
+                          content = content.replace(
+                              "</resources>",
+                              '<string name="accessibility_description">'
+                              'Accessibility service description'
+                              '</string>\n</resources>'
+                          )
+                          strings_file.write_text(
+                              content,
+                              encoding="utf-8"
+                          )
+                  else:
+                      strings_file.write_text(
+                          '<?xml version="1.0" encoding="utf-8"?>\n'
+                          '<resources>\n'
+                          '    <string name="accessibility_description">'
+                          'Accessibility service description'
+                          '</string>\n'
+                          '</resources>\n',
+                          encoding="utf-8"
+                      )
+
+          print("XML resource repair completed.")
+          PY
+
       - name: Build Debug APK
         run: |
           set -Eeuo pipefail
 
           cd "${{ steps.project.outputs.dir }}"
 
-          echo "=================================="
+          echo "================================"
           echo "MATRIX AI CLICKER DEBUG BUILD"
-          echo "=================================="
+          echo "================================"
 
-          echo "CHECKING JAVA"
           java -version
 
-          echo "CHECKING ANDROID SDK"
-          echo "$ANDROID_SDK_ROOT"
-
-          echo "CHECKING GRADLE"
-
           if [ -f "./gradlew" ]; then
-            echo "Gradle wrapper found."
             chmod +x ./gradlew
             GRADLE="./gradlew"
           else
-            echo "Gradle wrapper missing."
-            echo "Using installed Gradle 8.9."
             GRADLE="gradle"
           fi
 
           "$GRADLE" --version
-
-          echo "CHECKING PROJECT"
 
           "$GRADLE" \
             --no-daemon \
@@ -164,7 +194,7 @@ jobs:
             --stacktrace \
             projects
 
-          echo "STARTING DEBUG APK BUILD"
+          echo "STARTING APK BUILD"
 
           "$GRADLE" \
             --no-daemon \
@@ -173,21 +203,20 @@ jobs:
             --warning-mode all \
             assembleDebug
 
-          echo "VERIFYING GENERATED APK"
+          echo "VERIFYING APK"
 
           APK=$(find . -type f \
             -path "*/build/outputs/apk/debug/*.apk" \
             -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated."
+            echo "ERROR: APK not generated"
             exit 1
           fi
 
-          echo "APK BUILD SUCCESSFUL!"
+          echo "APK BUILD SUCCESSFUL"
           ls -lh "$APK"
 
-      # UPLOAD APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
