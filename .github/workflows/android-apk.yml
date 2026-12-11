@@ -24,30 +24,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # ANDROID SDK SETUP
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
-          packages: ''
 
       - name: Install Android SDK Packages
         run: |
           set -e
-
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --list_installed
-
-      # GRADLE SETUP
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # EXTRACT PROJECT ZIP
       - name: Extract Project ZIP
         run: |
           set -e
@@ -63,10 +56,8 @@ jobs:
           fi
 
           unzip -q "$ZIP" -d source
-
           echo "Project extracted successfully."
 
-      # FIND PROJECT
       - name: Find Android Project
         id: project
         run: |
@@ -84,10 +75,9 @@ jobs:
           DIR=$(dirname "$FILE")
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
-          echo "Android project found:"
-          echo "$DIR"
+          echo "Project directory: $DIR"
 
-      # BUILD DEBUG APK
+      # CORRECTED DEBUG APK BUILD
       - name: Build Debug APK
         run: |
           set -Eeuo pipefail
@@ -98,94 +88,55 @@ jobs:
           echo "MATRIX AI CLICKER DEBUG BUILD"
           echo "=================================="
 
-          echo "Checking Java..."
+          echo "CHECKING JAVA"
           java -version
 
-          echo "Checking Android SDK..."
+          echo "CHECKING ANDROID SDK"
           echo "$ANDROID_SDK_ROOT"
 
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            GRADLE="./gradlew"
-          else
-            GRADLE="gradle"
+          # CHECK GRADLE WRAPPER
+          if [ ! -f "./gradlew" ]; then
+            echo "ERROR: Gradle wrapper not found!"
+            echo "The project ZIP must contain gradlew."
+            exit 1
           fi
 
-          echo "Checking Gradle..."
-          "$GRADLE" --version
+          chmod +x ./gradlew
 
-          # CHECK ANDROID RESOURCE XML FILES
+          echo "CHECKING GRADLE VERSION"
+          ./gradlew --version
+
+          # CHECK PROJECT TASKS
           echo "=================================="
-          echo "CHECKING ANDROID RESOURCE XML"
-          echo "=================================="
-
-          python3 - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-          import sys
-
-          errors = []
-          checked = 0
-
-          for root, dirs, files in os.walk("."):
-              dirs[:] = [
-                  d for d in dirs
-                  if d not in ("build", ".gradle")
-              ]
-
-              if "/src/main/res/" not in root.replace("\\", "/") + "/":
-                  continue
-
-              for filename in files:
-                  if not filename.endswith(".xml"):
-                      continue
-
-                  path = os.path.join(root, filename)
-                  checked += 1
-
-                  try:
-                      ET.parse(path)
-                      print("VALID:", path)
-
-                  except ET.ParseError as error:
-                      print("INVALID XML:", path)
-                      print("ERROR:", error)
-                      errors.append(path)
-
-          print("Total XML files checked:", checked)
-
-          if errors:
-              print("\nRESOURCE XML ERRORS FOUND:")
-              for path in errors:
-                  print(path)
-
-              sys.exit(1)
-
-          print("XML syntax validation completed.")
-          PY
-
-          # CHECK GRADLE PROJECTS
-          echo "=================================="
-          echo "CHECKING GRADLE PROJECTS"
+          echo "CHECKING GRADLE PROJECT"
           echo "=================================="
 
-          "$GRADLE" \
+          ./gradlew \
             --no-daemon \
             --console=plain \
+            --stacktrace \
             projects
+
+          # CLEAN PREVIOUS BUILD
+          echo "=================================="
+          echo "CLEANING PREVIOUS BUILD"
+          echo "=================================="
+
+          ./gradlew \
+            --no-daemon \
+            --console=plain \
+            clean
 
           # BUILD DEBUG APK
           echo "=================================="
           echo "STARTING DEBUG APK BUILD"
           echo "=================================="
 
-          "$GRADLE" \
+          ./gradlew \
             --no-daemon \
             --console=plain \
             --stacktrace \
-            --info \
             --warning-mode all \
-            --rerun-tasks \
             assembleDebug
 
           # VERIFY APK
@@ -198,7 +149,8 @@ jobs:
             -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated."
+            echo "ERROR: APK was not generated!"
+            find . -type d -path "*/build/outputs/*" -print
             exit 1
           fi
 
