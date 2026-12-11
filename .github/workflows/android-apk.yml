@@ -25,6 +25,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # ANDROID SDK SETUP
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
@@ -33,14 +34,14 @@ jobs:
           sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           sdkmanager --list_installed
 
-      - name: Accept Android SDK Licenses
+      - name: Accept SDK Licenses
         run: yes | sdkmanager --licenses
 
+      # GRADLE SETUP
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
+      # EXTRACT PROJECT
       - name: Extract Project ZIP
         run: |
           mkdir -p source
@@ -48,41 +49,52 @@ jobs:
           ZIP=$(find . -type f -name "MATRIX_AI_CLICKER_PRO_GEMINI_RECORDER_APK_BUILD.zip" -print -quit)
 
           if [ -z "$ZIP" ]; then
-            echo "ERROR: Project ZIP not found"
+            echo "ERROR: ZIP file not found"
             exit 1
           fi
 
           unzip -q "$ZIP" -d source
 
+      # FIND PROJECT
       - name: Find Android Project
         id: project
         run: |
           FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
 
           if [ -z "$FILE" ]; then
-            echo "ERROR: settings.gradle not found"
+            echo "ERROR: Gradle settings file not found"
             exit 1
           fi
 
           DIR=$(dirname "$FILE")
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
+          echo "Android project found:"
+          echo "$DIR"
+
+      # BUILD DEBUG APK
       - name: Build Debug APK
         run: |
           cd "${{ steps.project.outputs.dir }}"
 
           echo "Checking Android project..."
           ls -la
+
           echo "Checking Gradle files..."
-          find . -maxdepth 2 -type f \( -name "*.gradle" -o -name "*.gradle.kts" \)
+          find . -maxdepth 3 -type f \( -name "*.gradle" -o -name "*.gradle.kts" \)
+
+          echo "Checking Gradle tasks..."
 
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew --no-daemon --stacktrace :app:assembleDebug
+            ./gradlew --no-daemon tasks --all
+            ./gradlew --no-daemon --stacktrace --info :app:assembleDebug
           else
-            gradle --no-daemon --stacktrace :app:assembleDebug
+            gradle --no-daemon tasks --all
+            gradle --no-daemon --stacktrace --info :app:assembleDebug
           fi
 
+      # UPLOAD APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
