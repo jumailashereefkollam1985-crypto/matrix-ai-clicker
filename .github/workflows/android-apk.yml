@@ -34,6 +34,8 @@ jobs:
 
       - name: Install Android SDK Packages
         run: |
+          set -e
+
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-35" \
@@ -60,7 +62,10 @@ jobs:
             exit 1
           fi
 
+          echo "Found ZIP: $ZIP"
           unzip -q "$ZIP" -d source
+
+          echo "Project extracted successfully."
 
       # FIND PROJECT
       - name: Find Android Project
@@ -85,23 +90,26 @@ jobs:
 
       # BUILD DEBUG APK
       - name: Build Debug APK
-        id: build
         run: |
           set -Eeuo pipefail
 
           cd "${{ steps.project.outputs.dir }}"
 
-          echo "=================================="
-          echo "MATRIX AI CLICKER DEBUG APK BUILD"
-          echo "=================================="
+          echo "===================================="
+          echo "MATRIX AI CLICKER APK BUILD"
+          echo "===================================="
 
           echo "Checking Java..."
           java -version
 
+          echo "Checking Android SDK..."
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
           echo "Checking Gradle files..."
-          find . -maxdepth 4 -type f \
+          find . -maxdepth 5 -type f \
             \( -name "*.gradle" -o -name "*.gradle.kts" \)
 
+          # FIND GRADLE EXECUTABLE
           if [ -f gradlew ]; then
             chmod +x gradlew
             GRADLE="./gradlew"
@@ -112,59 +120,99 @@ jobs:
           echo "Checking Gradle version..."
           "$GRADLE" --version
 
-          echo "Checking project modules..."
-          "$GRADLE" --no-daemon projects
+          # CHECK PROJECT STRUCTURE
+          echo "Checking Gradle projects..."
 
-          echo "Checking available Debug APK tasks..."
-          "$GRADLE" --no-daemon tasks --all \
-            | grep -iE 'assemble.*debug|debug.*assemble' || true
+          PROJECT_OUTPUT=$("$GRADLE" \
+            --no-daemon \
+            --console=plain \
+            --stacktrace \
+            projects)
 
-          echo "Searching for Android application modules..."
+          echo "$PROJECT_OUTPUT"
 
-          MODULES=()
+          # DETECT PROJECT MODULES
+          PROJECTS=(":")
 
-          while IFS= read -r FILE; do
-            if grep -qE \
-              'com\.android\.application|com\.android\.application' \
-              "$FILE"; then
-
-              MODULE_DIR=$(dirname "$FILE")
-              MODULE_NAME=""
-
-              if [ "$MODULE_DIR" = "." ]; then
-                MODULE_NAME=":"
-              else
-                MODULE_NAME=":$(echo "$MODULE_DIR" | sed 's|/|:|g')"
-              fi
-
-              MODULES+=("$MODULE_NAME")
-              echo "Found application module: $MODULE_NAME"
+          while IFS= read -r PROJECT; do
+            if [ -n "$PROJECT" ]; then
+              PROJECTS+=("$PROJECT")
             fi
           done < <(
-            find . -type f \
-              \( -name build.gradle -o -name build.gradle.kts \) \
-              -not -path "*/build/*"
+            printf '%s\n' "$PROJECT_OUTPUT" |
+            sed -nE "s/.*Project '([^']+)'.*/\1/p"
           )
 
-          if [ "${#MODULES[@]}" -eq 0 ]; then
-            echo "Application module not detected."
-            echo "Trying standard assembleDebug task..."
+          echo "Detected Gradle projects:"
+          printf '%s\n' "${PROJECTS[@]}"
 
-            "$GRADLE" --no-daemon \
+          # FIND AND BUILD DEBUG TASKS
+          BUILD_SUCCESS=false
+
+          for PROJECT in "${PROJECTS[@]}"; do
+
+            echo "------------------------------------"
+            echo "Checking project: $PROJECT"
+            echo "------------------------------------"
+
+            if [ "$PROJECT" = ":" ]; then
+              TASK_PATH="assembleDebug"
+              TASK_CHECK="tasks"
+            else
+              TASK_PATH="${PROJECT}:assembleDebug"
+              TASK_CHECK="${PROJECT}:tasks"
+            fi
+
+            echo "Checking available tasks..."
+
+            if ! TASK_OUTPUT=$("$GRADLE" \
+              --no-daemon \
+              --console=plain \
+              "$TASK_CHECK" --all 2>&1); then
+
+              echo "$TASK_OUTPUT"
+              echo "Could not inspect $PROJECT"
+              continue
+            fi
+
+            if ! printf '%s\n' "$TASK_OUTPUT" |
+              grep -Eq '^[[:space:]]*assembleDebug([[:space:]]|$)'; then
+
+              echo "No assembleDebug task in $PROJECT"
+              continue
+            fi
+
+            echo "Debug task found: $TASK_PATH"
+
+            echo "Starting APK build..."
+
+            if "$GRADLE" \
+              --no-daemon \
+              --console=plain \
               --stacktrace \
+              --info \
               --warning-mode all \
-              assembleDebug
-          else
-            for MODULE in "${MODULES[@]}"; do
-              echo "Building module: $MODULE"
+              "$TASK_PATH"; then
 
-              "$GRADLE" --no-daemon \
-                --stacktrace \
-                --warning-mode all \
-                "${MODULE}:assembleDebug"
-            done
+              echo "Build completed for $PROJECT"
+              BUILD_SUCCESS=true
+              break
+
+            else
+              echo "BUILD FAILED for $PROJECT"
+              echo "Gradle error shown above."
+              exit 1
+            fi
+
+          done
+
+          if [ "$BUILD_SUCCESS" != "true" ]; then
+            echo "ERROR: No successful assembleDebug task found."
+            echo "Check Android application plugins and Gradle modules."
+            exit 1
           fi
 
+          # VERIFY APK
           echo "Searching for generated APK..."
 
           find . -type f \
@@ -176,13 +224,13 @@ jobs:
             -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: No Debug APK was generated."
+            echo "ERROR: Build finished but APK was not found."
             exit 1
           fi
 
-          echo "=================================="
-          echo "DEBUG APK BUILD SUCCESSFUL"
-          echo "=================================="
+          echo "===================================="
+          echo "APK BUILD SUCCESSFUL"
+          echo "===================================="
 
           ls -lh "$APK"
 
