@@ -25,114 +25,90 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Project ZIP
+      - name: Verify Project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking repository files..."
+
+          ls -la
+
+          ZIP="MATRIX_AI_CLICKER_DEBUG_BUILD_FIXED.zip"
+
+          if [ ! -f "$ZIP" ]; then
+            echo "ERROR: Project ZIP not found!"
+            echo "Available ZIP files:"
+            find . -maxdepth 3 -iname "*.zip"
+            exit 1
+          fi
+
+          echo "Project ZIP found: $ZIP"
+
+          unzip -t "$ZIP"
+
+      - name: Extract Android Project
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p source
 
-          ZIP=$(find . -maxdepth 2 -type f \
-            -iname "*.zip" \
-            -not -path "./.git/*" \
-            -not -path "./source/*" \
-            | sort | head -n 1)
+          unzip -q -o MATRIX_AI_CLICKER_DEBUG_BUILD_FIXED.zip -d source
 
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP file not found!"
-            exit 1
-          fi
+          SETTINGS=$(find source -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)
 
-          echo "ZIP found: $ZIP"
-
-          unzip -t "$ZIP"
-          unzip -o "$ZIP" -d source
-
-          echo "Extraction completed"
-
-          PROJECT_DIR=""
-
-          if [ -f source/settings.gradle ] || \
-             [ -f source/settings.gradle.kts ]; then
-            PROJECT_DIR="source"
-          else
-            SETTINGS=$(find source -type f \
-              \( -name settings.gradle \
-              -o -name settings.gradle.kts \) \
-              -print -quit)
-
-            if [ -n "$SETTINGS" ]; then
-              PROJECT_DIR=$(dirname "$SETTINGS")
-            fi
-          fi
-
-          if [ -z "$PROJECT_DIR" ]; then
+          if [ -z "$SETTINGS" ]; then
             echo "ERROR: settings.gradle not found!"
             find source -maxdepth 5 -type f
             exit 1
           fi
 
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project found: $PROJECT_DIR"
+          echo "Android project found: $PROJECT_DIR"
+
+      - name: Verify Android Files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+
+          test -f settings.gradle -o -f settings.gradle.kts
+          test -f build.gradle -o -f build.gradle.kts
+          test -f app/build.gradle -o -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+
+          echo "Android source verification successful!"
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Verify Android Project
-        shell: bash
+      - name: Verify Java and Gradle
         run: |
-          set -euo pipefail
-
-          echo "Checking Android project..."
-
-          cd "$PROJECT_DIR"
-
-          if [ ! -f settings.gradle ] && \
-             [ ! -f settings.gradle.kts ]; then
-            echo "ERROR: settings.gradle missing!"
-            exit 1
-          fi
-
-          if [ ! -f build.gradle ] && \
-             [ ! -f build.gradle.kts ]; then
-            echo "ERROR: Root build.gradle missing!"
-            exit 1
-          fi
-
-          if [ ! -f app/build.gradle ] && \
-             [ ! -f app/build.gradle.kts ]; then
-            echo "ERROR: App build.gradle missing!"
-            exit 1
-          fi
-
-          if [ ! -f app/src/main/AndroidManifest.xml ]; then
-            echo "ERROR: AndroidManifest.xml missing!"
-            exit 1
-          fi
-
-          echo "All Android project files verified!"
-
-          echo "Project structure:"
-          find . -maxdepth 4 -type f | head -100
-
-      - name: Build Debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Starting Android APK build..."
-
           java -version
           gradle --version
+
+      - name: Clean Previous Build
+        run: |
+          gradle -p "$PROJECT_DIR" --no-daemon clean
+
+      - name: Build Android Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
 
           gradle \
             -p "$PROJECT_DIR" \
             --no-daemon \
             --stacktrace \
-            clean \
             :app:assembleDebug
 
       - name: Verify APK
@@ -143,15 +119,15 @@ jobs:
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "ERROR: APK not generated!"
-
-            find "$PROJECT_DIR/app/build/outputs" \
-              -type f 2>/dev/null || true
-
+            echo "ERROR: APK was not generated!"
+            find "$PROJECT_DIR/app/build/outputs" -type f || true
             exit 1
           fi
 
-          echo "APK BUILD SUCCESSFUL!"
+          echo "================================"
+          echo "MATRIX AI CLICKER BUILD SUCCESS"
+          echo "================================"
+
           ls -lh "$APK"
 
       - name: Upload Debug APK
