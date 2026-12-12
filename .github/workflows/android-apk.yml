@@ -16,24 +16,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 2. Setup Java 17
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          accept-android-sdk-licenses: true
 
-      # 4. Install Android SDK packages
       - name: Install Android SDK Packages
         run: |
           sdkmanager --install \
@@ -41,13 +35,6 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      # 5. Setup Gradle
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      # 6. Extract Project ZIP
       - name: Extract Project ZIP
         shell: bash
         run: |
@@ -56,35 +43,18 @@ jobs:
           mkdir -p source
 
           mapfile -t ZIP_FILES < <(
-            find . -type f -iname "*.zip" \
-              -not -path "./.git/*" \
-              -not -path "./source/*"
+            find . -maxdepth 3 -type f -iname "*.zip" \
+              -not -path "./.git/*"
           )
 
-          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: No ZIP file found!"
+          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one project ZIP."
             exit 1
           fi
 
-          if [ "${#ZIP_FILES[@]}" -gt 1 ]; then
-            echo "ERROR: Multiple ZIP files found:"
-            printf '%s\n' "${ZIP_FILES[@]}"
-            echo "Keep only the correct project ZIP in the repository."
-            exit 1
-          fi
+          unzip -t "${ZIP_FILES[0]}"
+          unzip -o "${ZIP_FILES[0]}" -d source
 
-          ZIP="${ZIP_FILES[0]}"
-
-          echo "ZIP file found: $ZIP"
-
-          unzip -t "$ZIP"
-          unzip -o "$ZIP" -d source
-
-          echo "ZIP extraction completed!"
-
-          find source -maxdepth 4 -type f | head -100
-
-      # 7. Find Android Project
       - name: Find Android Project
         id: project
         shell: bash
@@ -92,12 +62,12 @@ jobs:
           set -euo pipefail
 
           SETTINGS=$(find source -type f \
-            \( -name "settings.gradle" \
-            -o -name "settings.gradle.kts" \) \
+            \( -name settings.gradle \
+            -o -name settings.gradle.kts \) \
             -print -quit)
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Gradle settings file not found!"
+            echo "Gradle settings file not found!"
             exit 1
           fi
 
@@ -105,61 +75,52 @@ jobs:
 
           if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && \
              [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERROR: Android app Gradle file not found!"
+            echo "Android app module not found!"
             exit 1
           fi
 
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-          echo "Android project found: $PROJECT_DIR"
-
-      # 8. Verify Android Source Files
-      - name: Verify Android Source Files
+      - name: Verify Gradle Wrapper
         run: |
-          echo "Checking project files..."
+          PROJECT_DIR="${{ steps.project.outputs.dir }}"
 
-          test -f "${{ steps.project.outputs.dir }}/app/src/main/AndroidManifest.xml"
+          if [ ! -f "$PROJECT_DIR/gradlew" ]; then
+            echo "ERROR: Gradle wrapper not found!"
+            exit 1
+          fi
 
-          find "${{ steps.project.outputs.dir }}/app/src/main" -type f
+          chmod +x "$PROJECT_DIR/gradlew"
 
-          echo "Android source verification completed!"
-
-      # 9. Build Debug APK
       - name: Build Debug APK
         shell: bash
         run: |
           set -euo pipefail
 
           PROJECT_DIR="${{ steps.project.outputs.dir }}"
-
           cd "$PROJECT_DIR"
 
-          echo "MATRIX AI CLICKER DEBUG BUILD"
-
           java -version
-          gradle --version
+          ./gradlew --version
 
-          gradle \
+          ./gradlew \
             --no-daemon \
             --stacktrace \
             :app:assembleDebug
 
-          echo "APK build completed!"
-
-      # 10. Verify APK
       - name: Verify APK
         run: |
           APK="${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
             echo "ERROR: APK not generated!"
+            find "${{ steps.project.outputs.dir }}/app/build/outputs" -type f || true
             exit 1
           fi
 
           echo "APK BUILD SUCCESSFUL"
           ls -lh "$APK"
 
-      # 11. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
