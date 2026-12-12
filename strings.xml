@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_description">MATRIX AI CLICKER performs taps and clicks only after the user starts it. It can inspect accessible screen labels to find a button matching the user's search text.</string>
+</resources>
